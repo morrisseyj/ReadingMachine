@@ -177,21 +177,6 @@ def validate_format(
             "OR both 'questions' and 'injected_value'."
         )
 
-# Cache the effort supported by each model for standard calls.
-# If a model rejects "none", its first call retries with "low";
-# later calls for that model use "low" immediately.
-_reasoning_effort_by_model: Dict[str, str] = {}
-
-
-def _is_unsupported_none_effort(error: Exception) -> bool:
-    """Return True only for the API error that rejects reasoning effort 'none'."""
-    message = str(error).lower()
-    return (
-        "reasoning.effort" in message
-        and "'none' is not supported" in message
-    )
-
-
 def call_chat_completion(
     llm_client,
     ai_model: str,
@@ -202,7 +187,7 @@ def call_chat_completion(
     json_schema=None,
     max_tokens=None,
     return_with_error: bool = False,
-    reasoning_effort: Optional[str] = "none",
+    reasoning_effort: Optional[str] = None,
 ) -> Union[
     str,
     Dict[str, Any],
@@ -212,8 +197,10 @@ def call_chat_completion(
     """
     Make a standard Responses API call.
 
-    Requests "none" reasoning effort by default. If the model rejects
-    "none", retry that call once with "low".
+    reasoning_effort=None (the default) requests no reasoning ("none").
+    Any other value is sent as given. If the model does not support the
+    requested effort, the returned error message includes the API's list
+    of supported values and a note on how to set one.
 
     If return_json=True, json_schema is required. When
     return_with_error=True, return (result, error_message).
@@ -225,8 +212,7 @@ def call_chat_completion(
     if return_json and json_schema is None:
         raise ValueError("json_schema is required when return_json=True.")
 
-    requested_effort = reasoning_effort or "none"
-    effort = requested_effort
+    effort = "none" if reasoning_effort is None else reasoning_effort
 
     request = {
         "model": ai_model,
@@ -247,26 +233,7 @@ def call_chat_completion(
     error_message = None
 
     try:
-        try:
-            response = llm_client.responses.create(**request)
-
-        except Exception as exc:
-            # Retry only when this call's "none" effort was rejected.
-            message = str(exc).lower()
-            unsupported_none = (
-                "reasoning.effort" in message
-                and "'none' is not supported" in message
-            )
-
-            if effort == "none" and unsupported_none:
-                print(
-                    f"{ai_model} does not support reasoning effort 'none'; "
-                    "retrying this call with 'low'."
-                )
-                request["reasoning"] = {"effort": "low"}
-                response = llm_client.responses.create(**request)
-            else:
-                raise
+        response = llm_client.responses.create(**request)
 
         if getattr(response, "status", None) != "completed":
             status = getattr(response, "status", "unknown")
@@ -315,6 +282,12 @@ def call_chat_completion(
     except Exception as exc:
         result = None
         error_message = f"API call failed: {exc}"
+        # If the model rejected the reasoning effort, tell the user how to fix it
+        if f"'{effort}' is not supported" in str(exc):
+            error_message += (
+                "\n\nSet a supported reasoning effort on the object and re-run, "
+                "e.g. ingestor.reasoning_effort = 'low'."
+            )
 
     if return_with_error:
         return result, error_message
@@ -326,7 +299,7 @@ def call_reasoning_model(
     input: str,
     instructions: str,
     llm_client,
-    ai_model: str = "o3-deep-research",
+    ai_model: str,
     id_timeout: float = 30,
     max_retry: int = 2,
     poll_interval: int = 60,

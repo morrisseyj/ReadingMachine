@@ -265,7 +265,8 @@ class Render:
         render_object: tuple[str, int] = None,
         render_path: str = config.RENDER_SAVE_LOCATION,
         render_hash=config.summary_hash,
-        output_save_location: str = os.path.join(config.OUTPUT_SAVE_LOCATION)
+        output_save_location: str = os.path.join(config.OUTPUT_SAVE_LOCATION),
+        reasoning_effort: Optional[str] = None
     ):
         """
         Initialize the rendering layer for synthesized ReadingMachine outputs.
@@ -412,6 +413,7 @@ class Render:
         self.force = force
         self.llm_client = llm_client
         self.ai_model = ai_model
+        self.reasoning_effort = reasoning_effort
         self.render_hash = render_hash
         self.render_path = render_path
         self.output_save_location: str = output_save_location
@@ -878,6 +880,7 @@ class Render:
                     user_prompt=user_prompt,
                     llm_client=self.llm_client,
                     ai_model=self.ai_model,
+                    reasoning_effort=self.reasoning_effort,
                     return_json=True,
                     json_schema=json_schema,
                     fall_back=fall_back,
@@ -1089,15 +1092,22 @@ class Render:
             }
             
             # Call the llm
-            response = utils.call_chat_completion(
+            response, error = utils.call_chat_completion(
                 sys_prompt=sys_prompt,
                 user_prompt=user_prompt,
                 llm_client=self.llm_client,
                 ai_model=self.ai_model,
+                reasoning_effort=self.reasoning_effort,
                 return_json=True,
                 json_schema=json_schema,
-                fall_back=fall_back
+                fall_back=fall_back,
+                return_with_error=True
             )
+
+            if response is None:
+                raise ValueError(
+                    f"Question summary failed for question {qid}. Error: {error}"
+                )
 
             question_summary_txt = response["summary"]
             question_summary_df = pd.DataFrame({
@@ -1271,15 +1281,22 @@ class Render:
             }
         }
 
-        response = utils.call_chat_completion(
+        response, error = utils.call_chat_completion(
             sys_prompt=sys_prompt,
             user_prompt=user_prompt,
             llm_client=self.llm_client,
             ai_model=self.ai_model,
+            reasoning_effort=self.reasoning_effort,
             return_json=True,
             json_schema=json_schema,
-            fall_back=fall_back
+            fall_back=fall_back,
+            return_with_error=True
         )
+
+        if response is None:
+            raise ValueError(
+                f"Executive summary and title generation failed. Error: {error}"
+            )
 
         exec_summary = response["executive_summary"]
         title = response["title"]

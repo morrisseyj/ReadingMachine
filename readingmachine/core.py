@@ -383,7 +383,8 @@ class Ingestor:
         papers: Optional[pd.DataFrame] = None,
         file_path: str = os.path.join(os.getcwd(), config.CORPUS_LOCATION),
         pickle_path: str = config.PICKLE_SAVE_LOCATION, # For storing the pickles of LLM metadata retreival for resume
-        fuzzy_check_path: str = config.FUZZY_CHECK_PATH
+        fuzzy_check_path: str = config.FUZZY_CHECK_PATH,
+        reasoning_effort: Optional[str] = None
     ) -> None:
         """
         Initialize an Ingestor for full-text ingestion and chunk preparation.
@@ -471,6 +472,7 @@ class Ingestor:
         self.file_path: str = file_path
         self.llm_client: Any = llm_client
         self.ai_model: str = ai_model
+        self.reasoning_effort: Optional[str] = reasoning_effort
         self.ingestion_errors: List[str] = []
         self.pickle_path: str = pickle_path
 
@@ -1120,12 +1122,18 @@ class Ingestor:
     
         response_dict, error = utils.call_chat_completion(llm_client=self.llm_client,
                                                     ai_model=self.ai_model,
+                                                    reasoning_effort=self.reasoning_effort,
                                                     sys_prompt=sys_prompt,
                                                     user_prompt=user_prompt,
                                                     return_json=True,
                                                     json_schema=json_schema,
                                                     return_with_error=True,
                                                     fall_back=fallback)
+
+        if error is not None:
+            raise ValueError(
+                f"Error retrieving meta data for {paper_id}. Error: {error}"
+            )
 
         # Validate keys
         required_keys = ["paper_id", "paper_title", "paper_author", "paper_date"]
@@ -1804,6 +1812,7 @@ class Ingestor:
             response, error = utils.call_chat_completion(
                 llm_client=self.llm_client,
                 ai_model=self.ai_model,
+                reasoning_effort=self.reasoning_effort,
                 sys_prompt=sys_prompt,
                 user_prompt=user_prompt,
                 return_json=True,
@@ -2373,7 +2382,8 @@ class Insights:
         max_token_length: int = 100000,
         pickle_path: str = config.PICKLE_SAVE_LOCATION, 
         chunk_insights_pickle_file: str="chunk_insights.pkl", 
-        meta_insights_pickle_file: str="meta_insights.pkl"
+        meta_insights_pickle_file: str="meta_insights.pkl",
+        reasoning_effort: Optional[str] = None
     ) -> None:
         """
         Initialize the insight-extraction stage.
@@ -2429,6 +2439,7 @@ class Insights:
         """
         self.llm_client: Any = llm_client
         self.ai_model: str = ai_model
+        self.reasoning_effort: Optional[str] = reasoning_effort
         self.pickle_path: str = pickle_path
         os.makedirs(self.pickle_path, exist_ok=True)
         
@@ -2580,6 +2591,7 @@ class Insights:
 
             response_dict, error = utils.call_chat_completion(
                 ai_model=self.ai_model,
+                reasoning_effort=self.reasoning_effort,
                 llm_client=self.llm_client,
                 sys_prompt=sys_prompt,
                 user_prompt=user_prompt,
@@ -3047,14 +3059,21 @@ class Insights:
                 },
             }
 
-            response_dict = utils.call_chat_completion(ai_model = self.ai_model,
+            response_dict, error = utils.call_chat_completion(ai_model = self.ai_model,
+                                reasoning_effort = self.reasoning_effort,
                                 llm_client = self.llm_client,
                                 sys_prompt = sys_prompt,
                                 user_prompt = user_prompt,
-                                return_json = True, 
+                                return_json = True,
                                 json_schema = json_schema,
+                                return_with_error = True,
                                 fall_back=fall_back)
-            
+
+            if response_dict is None:
+                raise ValueError(
+                    f"Meta insight generation failed for paper {paper_id}. Error: {error}"
+                )
+
             results = pd.DataFrame(response_dict["results"])
 
             # If the response is empty use an empty list otherwise get the list of results from results
@@ -3309,6 +3328,7 @@ class Insights:
 
         response, error = utils.call_chat_completion(
             ai_model=self.ai_model,
+            reasoning_effort=self.reasoning_effort,
             llm_client=self.llm_client,
             sys_prompt=sys_prompt,
             user_prompt=user_prompt,
@@ -5190,7 +5210,8 @@ class Summarize:
                  analytical_framework: str,
                  summary_save_location: str = config.SUMMARY_SAVE_LOCATION, 
                  pickle_save_location: str = config.PICKLE_SAVE_LOCATION,
-                 insight_embedding_path = os.path.join(os.getcwd(), "data", "pickles", "insight_embeddings.pkl")
+                 insight_embedding_path = os.path.join(os.getcwd(), "data", "pickles", "insight_embeddings.pkl"),
+                 reasoning_effort: Optional[str] = None
                  ):
         """
         Initialize the summarization stage.
@@ -5320,6 +5341,7 @@ class Summarize:
 
         self.llm_client: Any = llm_client
         self.ai_model: str = ai_model
+        self.reasoning_effort: Optional[str] = reasoning_effort
         self.analytical_framework: str = analytical_framework
         self.paper_output_length: int = paper_output_length
         self.summary_save_location = summary_save_location
@@ -5711,16 +5733,23 @@ class Summarize:
                 }
                 fall_back = {"question_id": rq_id, "question_text": rq_text, "cluster": cluster, "summary": ""}
 
-                response = utils.call_chat_completion(
+                response, error = utils.call_chat_completion(
                     sys_prompt=sys_prompt,
                     user_prompt=user_prompt,
                     llm_client=self.llm_client,
                     ai_model=self.ai_model,
+                    reasoning_effort=self.reasoning_effort,
                     return_json=True,
                     json_schema=json_schema,
                     fall_back=fall_back,
-                    max_tokens=4000
+                    max_tokens=4000,
+                    return_with_error=True
                 )
+
+                if response is None:
+                    raise ValueError(
+                        f"Cluster summary failed for cluster {cluster} of research question {rq_id}. Error: {error}"
+                    )
 
                 summary = response.get("summary")
                 if not summary: 
@@ -5859,6 +5888,7 @@ class Summarize:
             user_prompt=user_prompt,
             llm_client=self.llm_client,
             ai_model=self.ai_model,
+            reasoning_effort=self.reasoning_effort,
             fall_back=fall_back,
             return_json=True,
             json_schema=json_schema, 
@@ -6301,6 +6331,7 @@ class Summarize:
             user_prompt=user_prompt,
             llm_client=self.llm_client,
             ai_model=self.ai_model,
+            reasoning_effort=self.reasoning_effort,
             fall_back=None,
             return_json=True,
             json_schema=json_schema,
@@ -6420,6 +6451,7 @@ class Summarize:
             user_prompt=user_prompt,
             llm_client=self.llm_client,
             ai_model=self.ai_model,
+            reasoning_effort=self.reasoning_effort,
             fall_back=None,
             return_json=True,
             json_schema=json_schema, 
@@ -7542,15 +7574,22 @@ class Summarize:
                     f"{current_batch_str}\n\n"
                 )
 
-                response = utils.call_chat_completion(
+                response, error = utils.call_chat_completion(
                     sys_prompt=sys_prompt,
                     user_prompt=user_prompt,
                     llm_client=self.llm_client,
                     ai_model=self.ai_model,
+                    reasoning_effort=self.reasoning_effort,
                     fall_back={"mapped_data": []},
                     return_json=True,
-                    json_schema=json_schema
+                    json_schema=json_schema,
+                    return_with_error=True
                 )
+
+                if response is None:
+                    raise ValueError(
+                        f"Insight mapping failed for research question {question_id}. Error: {error}"
+                    )
 
                 batch_results_df = pd.DataFrame(
                     response.get("mapped_data", [])
@@ -8138,6 +8177,7 @@ class Summarize:
                 user_prompt=user_prompt,
                 llm_client=self.llm_client,
                 ai_model=self.ai_model,
+                reasoning_effort=self.reasoning_effort,
                 fall_back=None,
                 return_json=True,
                 json_schema=json_schema,
@@ -8186,6 +8226,7 @@ class Summarize:
                     user_prompt=user_prompt,
                     llm_client=self.llm_client,
                     ai_model=self.ai_model,
+                    reasoning_effort=self.reasoning_effort,
                     fall_back=None,
                     return_json=True,
                     json_schema=json_schema,
@@ -8599,6 +8640,7 @@ class Summarize:
                     user_prompt=user_prompt,
                     llm_client=self.llm_client,
                     ai_model=self.ai_model,
+                    reasoning_effort=self.reasoning_effort,
                     fall_back=None,
                     return_json=True,
                     max_tokens=4096,
@@ -8726,6 +8768,7 @@ class Summarize:
             user_prompt=user_prompt,
             llm_client=self.llm_client,
             ai_model=self.ai_model,
+            reasoning_effort=self.reasoning_effort,
             fall_back=None,
             return_json=True,
             json_schema=json_schema, 
@@ -9085,6 +9128,7 @@ class Summarize:
             user_prompt=user_prompt,
             llm_client=self.llm_client,
             ai_model=self.ai_model,
+            reasoning_effort=self.reasoning_effort,
             fall_back=None,
             return_json=True,
             json_schema=json_schema,
@@ -9157,6 +9201,7 @@ class Summarize:
             user_prompt=user_prompt,
             llm_client=self.llm_client,
             ai_model=self.ai_model,
+            reasoning_effort=self.reasoning_effort,
             fall_back=None,
             return_json=True,
             json_schema=json_schema,
@@ -9204,6 +9249,7 @@ class Summarize:
             user_prompt=user_prompt,
             llm_client=self.llm_client,
             ai_model=self.ai_model,
+            reasoning_effort=self.reasoning_effort,
             fall_back=None,
             return_json=True,
             json_schema=json_schema,
@@ -10848,6 +10894,7 @@ class Summarize:
                         user_prompt=user_prompt,
                         llm_client=self.llm_client,
                         ai_model=self.ai_model,
+                        reasoning_effort=self.reasoning_effort,
                         fall_back=None,
                         return_json=True,
                         json_schema=json_schema, 
@@ -11477,15 +11524,22 @@ class Summarize:
                 fall_back = {"refined_theme": current_theme_text}
 
                 # Execute the reduction
-                response = utils.call_chat_completion(
+                response, error = utils.call_chat_completion(
                     sys_prompt=sys_prompt,
                     user_prompt=user_prompt,
                     llm_client=self.llm_client,
                     ai_model=self.ai_model,
+                    reasoning_effort=self.reasoning_effort,
                     return_json=True,
                     fall_back=fall_back,
                     json_schema=json_schema,
+                    return_with_error=True,
                 )
+
+                if response is None:
+                    raise ValueError(
+                        f"Redundancy refinement failed for theme {theme_label}. Error: {error}"
+                    )
 
                 refined_theme = response["refined_theme"]
                 
