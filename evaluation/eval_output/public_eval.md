@@ -1,7 +1,7 @@
 ReadingMachine Public Evaluation
 ================
 James Morrissey
-2026-11-30
+2026-12-07
 
 # ReadingMachine Evaluation Archive
 
