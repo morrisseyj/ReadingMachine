@@ -4160,6 +4160,9 @@ class Clustering:
         if reduced_embeddings is None:
             reduced_embeddings = self.reduced_insight_embeddings_array
 
+        # Silhouette uses research questions as labels, so it needs at least two
+        self._check_rq_count_for_silhouette(rq_exclude)
+
         sil_df = self.valid_embeddings_df.copy()
         sil_df["reduced_insight_embedding"] = [row.tolist() for row in reduced_embeddings]
 
@@ -4174,6 +4177,29 @@ class Clustering:
         )
         print(f"Silhouette score: {score}")
         return score
+
+    def _check_rq_count_for_silhouette(self, rq_exclude: list[str] = None) -> None:
+        """
+        Raise a clear error if fewer than two research questions remain.
+
+        The silhouette diagnostic uses `question_id` as proxy labels, and a
+        silhouette score is only defined for two or more labels.
+        """
+        question_ids = self.valid_embeddings_df["question_id"]
+        if rq_exclude:
+            question_ids = question_ids[~question_ids.isin(rq_exclude)]
+
+        n_questions = question_ids.nunique()
+        if n_questions < 2:
+            raise ValueError(
+                f"Silhouette scoring needs at least 2 research questions, but found "
+                f"{n_questions}{' after applying rq_exclude' if rq_exclude else ''}. "
+                "It uses research questions as labels to test whether the reduced "
+                "space keeps them apart, so it cannot be used with a single question.\n\n"
+                "Instead, set UMAP parameters directly (e.g. n_neighbors=15, min_dist=0.0, "
+                "n_components=5-10, metric='cosine') and tune clustering with "
+                "tune_hdbscan_params(), which does not need multiple questions."
+            )
 
     def tune_umap_params(
         self,
@@ -4230,6 +4256,9 @@ class Clustering:
         The search is run across the full insight set, not separately within
         each research question.
         """
+        # Fail before any UMAP runs if silhouette scoring is not possible
+        self._check_rq_count_for_silhouette(rq_exclude)
+
         results = []
         param_grid = list(itertools.product(n_neighbors_list, min_dist_list, n_components_list, metric_list))
         total_runs = len(param_grid)
